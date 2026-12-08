@@ -2,15 +2,16 @@
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createClient } from "./supabase/client";
-import type { Diary, Entry, FocusSession, Habit, HabitLog, Link, Note, Profile, Space, SpaceView, Task } from "./types";
-import { addDays, dayKey, newId } from "./util";
+import type { Block, Course, FocusSession, Habit, HabitLog, Link, Note, Part, Profile, Project, Space, SpaceView, Study, Task } from "./types";
+import { daysBetween, shiftDay } from "./repeat";
+import { addDays, dayKey, newId, startOf } from "./util";
 
-type Rows = { tasks: Task[]; notes: Note[]; links: Link[]; habits: Habit[]; diaries: Diary[]; diary_entries: Entry[]; logs: HabitLog[]; sessions: FocusSession[] };
+type Rows = { tasks: Task[]; notes: Note[]; links: Link[]; habits: Habit[]; projects: Project[]; studies: Study[]; subjects: Course[]; course_blocks: Block[]; course_parts: Part[]; logs: HabitLog[]; sessions: FocusSession[]; /** minutes, ever */ focusTotal: number };
 type Data = Rows & { profile: Profile };
-type ListName = "tasks" | "notes" | "links" | "habits" | "diaries" | "diary_entries";
+type ListName = "tasks" | "notes" | "links" | "habits" | "projects" | "studies" | "subjects" | "course_blocks" | "course_parts";
 /** Lists that save while you type. */
-type PageList = "notes" | "diary_entries";
-type Page = Note | Entry;
+type PageList = "notes" | "projects";
+type Page = Note | Project;
 type Row<L extends ListName> = Rows[L][number];
 type SaveState = "saved" | "saving" | "error";
 
@@ -20,7 +21,7 @@ const stable = (v: unknown): string =>
     : v && typeof v === "object" ? `{${Object.entries(v).filter(([, x]) => x !== undefined).sort(([a], [b]) => (a < b ? -1 : 1)).map(([k, x]) => `${k}:${stable(x)}`)}}`
     : JSON.stringify(v) ?? "null";
 
-const PROFILE_COLS = "user_id,name,focus_min,short_min,long_min,sound,appearance,timer";
+const PROFILE_COLS = "user_id,name,focus_min,short_min,long_min,grade_max,grade_pass,sound,appearance,timer,treasures";
 
 function useAtriaStore(userId: string, email: string, signupName: string) {
   const db = useMemo(() => createClient(), []);
@@ -68,7 +69,7 @@ function useAtriaStore(userId: string, email: string, signupName: string) {
     }
   }, [enqueue, patch]);
 
-  /* ---------- notes and diary pages: saved as you type, kept if the connection drops ---------- */
+  /* ---------- notes and projects: saved as you type, kept if the connection drops ---------- */
   const dirty = useRef(new Map<string, { list: PageList; changes: Partial<Page> }>());
   const flushTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
 
@@ -91,16 +92,6 @@ function useAtriaStore(userId: string, email: string, signupName: string) {
           if (page.version === 0) {
             // Brand new, not in the database yet.
             const res = await db.from(list).upsert({ ...page, version: 1 }, { onConflict: "id" });
-            if (res.error?.code === "23503" && list === "diary_entries") {
-              // The diary itself was deleted on another device. Keep the writing as a note.
-              const { title, body, doc, created_at, updated_at } = page;
-              const note: Note = { id: newId(), title: title || "From a deleted diary", body, doc, space: "general", important: false, version: 0, created_at, updated_at };
-              patch((d) => ({ ...d, notes: [...d.notes, note], diary_entries: d.diary_entries.filter((e) => e.id !== id) }));
-              dirty.current.set(note.id, { list: "notes", changes: {} });
-              dirty.current.delete(id);
-              setToast("That diary was deleted on another device. Your page was kept in Notes.");
-              continue;
-            }
             if (res.error) throw res.error;
             setVersion(1);
           } else {
@@ -133,7 +124,7 @@ function useAtriaStore(userId: string, email: string, signupName: string) {
       const theirs = remote.data as Page | null;
       const written = "title" in changes || "body" in changes || "doc" in changes;
       if (theirs && !written) {
-        // Only the star, space or date changed here: take their text and try again.
+        // Only the star, space, status or deadline changed here: take their text and try again.
         mapPages(list, (p) => [p.id === page.id ? ({ ...theirs, ...dirty.current.get(page.id)?.changes } as Page) : p]);
         return "retry";
       }
@@ -152,7 +143,7 @@ function useAtriaStore(userId: string, email: string, signupName: string) {
     }
   }, [db, enqueue, mapPages, patch]);
 
-  const editPage = useCallback((list: PageList, id: string, changes: Partial<Note> | Partial<Entry>) => {
+  const editPage = useCallback((list: PageList, id: string, changes: Partial<Note> | Partial<Project>) => {
     mapPages(list, (p) => [p.id === id ? ({ ...p, ...changes, updated_at: new Date().toISOString() } as Page) : p]);
     dirty.current.set(id, { list, changes: { ...dirty.current.get(id)?.changes, ...changes } as Partial<Page> });
     setSaveState("saving");
@@ -160,7 +151,7 @@ function useAtriaStore(userId: string, email: string, signupName: string) {
     flushTimer.current = setTimeout(flushPages, 700);
   }, [flushPages, mapPages]);
 
-  const newPage = (list: PageList, extra: { space: Space; important: boolean } | { diary_id: string; day: string }) => {
+  const newPage = (list: PageList, extra: { space: Space; important: boolean } | { space: Space; status: Project["status"]; due: string | null }) => {
     const now = new Date().toISOString();
     const page = { id: newId(), title: "", body: "", doc: null, ...extra, version: 0, updated_at: now, created_at: now };
     patch((d) => ({ ...d, [list]: [...d[list], page] }));
@@ -188,7 +179,7 @@ function useAtriaStore(userId: string, email: string, signupName: string) {
         if (rows.length < 1000) return out;
       }
     }
-    // Notes and diaries can get big, so after the first time only fetch the ones that changed.
+    // Notes and projects can get big, so after the first time only fetch the ones that changed.
     async function pages<T extends Page>(list: PageList): Promise<T[]> {
       const have = dataRef.current?.[list] as T[] | undefined;
       if (!have) return all<T>(list, ["created_at", "id"]);
@@ -213,20 +204,24 @@ function useAtriaStore(userId: string, email: string, signupName: string) {
         if (made.error) throw made.error;
         return made.data as Profile;
       };
-      const [profile, tasks, notes, links, habits, diaries, diary_entries, logs, sessions] = await Promise.all([
+      const [profile, tasks, notes, links, habits, projects, studies, subjects, course_blocks, course_parts, logs, sessions, focusTotal] = await Promise.all([
         getProfile(),
         all<Task>("tasks", ["created_at", "id"]),
         pages<Note>("notes"),
         all<Link>("links", ["created_at", "id"]),
         all<Habit>("habits", ["created_at", "id"]),
-        all<Diary>("diaries", ["created_at", "id"]),
-        pages<Entry>("diary_entries"),
+        pages<Project>("projects"),
+        all<Study>("studies", ["created_at", "id"]),
+        all<Course>("subjects", ["created_at", "id"]),
+        all<Block>("course_blocks", ["created_at", "id"]),
+        all<Part>("course_parts", ["created_at", "id"]),
         all<HabitLog>("habit_logs", ["day", "habit_id"], ["day", addDays(now, -400)]),
-        all<FocusSession>("focus_sessions", ["ended_at", "id"], ["ended_at", new Date(Date.now() - 14 * 864e5).toISOString()]),
+        all<FocusSession>("focus_sessions", ["ended_at", "id"], ["ended_at", new Date(Date.now() - 35 * 864e5).toISOString()]),
+        db.rpc("focus_total").then(({ data: n, error }) => { if (error) throw error; return Number(n); }),
       ]);
       // If something was changed here while loading, what we fetched may be old. Skip it.
       if (writes.current.started === startedAt && !dirty.current.size) {
-        dataRef.current = { profile, tasks, notes, links, habits, diaries, diary_entries, logs, sessions };
+        dataRef.current = { profile, tasks, notes, links, habits, projects, studies, subjects, course_blocks, course_parts, logs, sessions, focusTotal };
         setData(dataRef.current);
       }
       setLoadError("");
@@ -288,8 +283,8 @@ function useAtriaStore(userId: string, email: string, signupName: string) {
   const setList = <L extends ListName>(d: Data, list: L, fn: (rows: Row<L>[]) => Row<L>[]): Data =>
     ({ ...d, [list]: fn(d[list] as Row<L>[]) });
 
-  const add = <L extends Exclude<ListName, PageList>>(list: L, row: Omit<Row<L>, "id" | "created_at">) => {
-    const full = { ...row, id: newId(), created_at: new Date().toISOString() } as Row<L>;
+  const add = <L extends Exclude<ListName, PageList>>(list: L, row: Omit<Row<L>, "id" | "created_at"> & { created_at?: string }) => {
+    const full = { created_at: new Date().toISOString(), ...row, id: newId() } as unknown as Row<L>;
     const done = save(
       (d) => setList(d, list, (rows) => [...rows, full]),
       (d) => setList(d, list, (rows) => rows.filter((r) => r.id !== full.id)),
@@ -310,27 +305,87 @@ function useAtriaStore(userId: string, email: string, signupName: string) {
     const before = dataRef.current;
     const row = (before?.[list] as { id: string }[] | undefined)?.find((r) => r.id === id);
     if (!before || !row) return false;
-    // What disappears along with it: a habit's check-ins, a diary's pages.
+    // What disappears along with it: a habit's check-ins, a course's blocks and parts, a block's parts.
     const logs = list === "habits" ? before.logs.filter((l) => l.habit_id === id) : [];
-    const entries = list === "diaries" ? before.diary_entries.filter((e) => e.diary_id === id) : [];
-    const gone = [row, ...entries];
-    gone.forEach((g) => dirty.current.delete(g.id));
+    const blocks = list === "subjects" ? before.course_blocks.filter((b) => b.subject_id === id) : [];
+    const parts = list === "subjects" || list === "course_blocks" ? before.course_parts.filter((x) => x.subject_id === id || x.block_id === id) : [];
+    dirty.current.delete(id);
     if (!dirty.current.size) setSaveState("saved");
     return save(
       (d) => {
         const next = setList(d, list, (rows) => rows.filter((r) => r.id !== id));
-        return { ...next, logs: next.logs.filter((l) => !logs.includes(l)), diary_entries: next.diary_entries.filter((e) => e.diary_id !== id) };
+        return {
+          ...next, logs: next.logs.filter((l) => !logs.includes(l)),
+          course_blocks: next.course_blocks.filter((b) => b.subject_id !== id),
+          course_parts: next.course_parts.filter((x) => x.subject_id !== id && x.block_id !== id),
+        };
       },
       (d) => {
         const next = setList(d, list, (rows) => [...rows, row as Row<typeof list>]);
-        return { ...next, logs: [...next.logs, ...logs], diary_entries: [...next.diary_entries, ...entries] };
+        return { ...next, logs: [...next.logs, ...logs], course_blocks: [...next.course_blocks, ...blocks], course_parts: [...next.course_parts, ...parts] };
       },
       () => db.from(list).delete().eq("id", id),
     );
   };
 
+  /* A repeating class or shift: every date is its own task, so one can be moved or skipped. */
+  const addSeries = (row: Omit<Task, "id" | "created_at" | "series_id">, days: string[]) => {
+    const series_id = newId(), created_at = new Date().toISOString();
+    const rows: Task[] = days.map((day) => ({ ...row, day, id: newId(), series_id, created_at }));
+    return save(
+      (d) => ({ ...d, tasks: [...d.tasks, ...rows] }), (d) => ({ ...d, tasks: d.tasks.filter((t) => t.series_id !== series_id) }),
+      () => db.from("tasks").insert(rows),
+    );
+  };
+  /** Changes this one and everything after it. If the day changed, the rest moves along. */
+  const updateSeries = (task: Task, changes: Partial<Task>) => {
+    const before = (dataRef.current?.tasks ?? []).filter((t) => t.series_id === task.series_id && t.day! >= task.day!);
+    const move = changes.day ? daysBetween(task.day!, changes.day) : 0;
+    const after = before.map((t) => ({ ...t, ...changes, day: shiftDay(t.day!, move) }));
+    const put = (rows: Task[]) => (d: Data): Data => ({ ...d, tasks: d.tasks.map((t) => rows.find((r) => r.id === t.id) ?? t) });
+    // The database fills in whose it is.
+    const bare = after.map((t) => { const { user_id: _, ...rest } = t as Task & { user_id?: string }; return rest; });
+    return save(put(after), put(before), () => db.from("tasks").upsert(bare, { onConflict: "id" }));
+  };
+  const removeSeries = (task: Task) => {
+    const gone = (dataRef.current?.tasks ?? []).filter((t) => t.series_id === task.series_id && t.day! >= task.day!);
+    return save(
+      (d) => ({ ...d, tasks: d.tasks.filter((t) => !gone.some((g) => g.id === t.id)) }), (d) => ({ ...d, tasks: [...d.tasks, ...gone] }),
+      () => db.from("tasks").delete().eq("series_id", task.series_id!).gte("day", task.day!),
+    );
+  };
+
+  /** Saves a new course with all its blocks and parts in one go. */
+  const addCourse = (course: Omit<Course, "id" | "created_at">, groups: { name: string | null; weight: number; parts: Pick<Part, "name" | "kind" | "weight" | "credits">[] }[]) => {
+    const created_at = new Date().toISOString();
+    const full: Course = { ...course, id: newId(), created_at };
+    const blocks: Block[] = [], parts: Part[] = [];
+    groups.forEach((g, i) => {
+      const block = g.name ? { id: newId(), subject_id: full.id, name: g.name, weight: g.weight, position: i, created_at } : null;
+      if (block) blocks.push(block);
+      g.parts.forEach((x, position) => parts.push({ ...x, id: newId(), subject_id: full.id, block_id: block?.id ?? null, position, attempts: [], created_at }));
+    });
+    void save(
+      (d) => ({ ...d, subjects: [...d.subjects, full], course_blocks: [...d.course_blocks, ...blocks], course_parts: [...d.course_parts, ...parts] }),
+      (d) => ({
+        ...d, subjects: d.subjects.filter((c) => c.id !== full.id), course_blocks: d.course_blocks.filter((b) => b.subject_id !== full.id),
+        course_parts: d.course_parts.filter((x) => x.subject_id !== full.id),
+      }),
+      async () => {
+        let res = await db.from("subjects").insert(full);
+        if (!res.error && blocks.length) res = await db.from("course_blocks").insert(blocks);
+        if (!res.error && parts.length) res = await db.from("course_parts").insert(parts);
+        if (res.error) await db.from("subjects").delete().eq("id", full.id); // never leave half a course behind
+        return res;
+      },
+    );
+    return full.id;
+  };
+
   const toggleHabit = (habit_id: string, day: string) => {
     const on = dataRef.current?.logs.some((l) => l.habit_id === habit_id && l.day === day);
+    const habit = dataRef.current?.habits.find((h) => h.id === habit_id);
+    if (!habit || (!on && day < startOf(habit))) return Promise.resolve(false);
     const put = (d: Data): Data => ({ ...d, logs: [...d.logs, { habit_id, day }] });
     const take = (d: Data): Data => ({ ...d, logs: d.logs.filter((l) => !(l.habit_id === habit_id && l.day === day)) });
     return on
@@ -350,7 +405,7 @@ function useAtriaStore(userId: string, email: string, signupName: string) {
   const finishTimer = useCallback(async (oldId: string, next: Profile["timer"], session: FocusSession | null) => {
     patch((d) => ({
       ...d, profile: { ...d.profile, timer: next },
-      sessions: session && !d.sessions.some((s) => s.id === session.id) ? [...d.sessions, session] : d.sessions,
+      ...(session && !d.sessions.some((s) => s.id === session.id) ? { sessions: [...d.sessions, session], focusTotal: d.focusTotal + session.minutes } : {}),
     }));
     try {
       const moved = await enqueue(async () => {
@@ -379,7 +434,7 @@ function useAtriaStore(userId: string, email: string, signupName: string) {
   return {
     db, userId, email, data, loadError, refresh, today, toast, setToast,
     space, setSpace, inSpace, newSpace,
-    add, update, remove, toggleHabit, updateProfile, finishTimer,
+    add, update, remove, addSeries, updateSeries, removeSeries, addCourse, toggleHabit, updateProfile, finishTimer,
     newPage, editPage, flushPages, saveState,
   };
 }

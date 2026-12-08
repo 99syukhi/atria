@@ -1,9 +1,9 @@
 "use client";
 
-import { Check, Star, X } from "lucide-react";
+import { Check, Clock, Star, X } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useStore } from "@/lib/store";
-import { SPACE_LABEL, type Space, type SpaceView, type Task } from "@/lib/types";
+import { SPACE_LABEL, isEvent, type Space, type SpaceView, type Task } from "@/lib/types";
 
 export function Dialog({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
   const ref = useRef<HTMLDialogElement>(null);
@@ -74,6 +74,7 @@ export const StarButton = ({ on, onClick }: { on: boolean; onClick: () => void }
 
 export function Tick({ task }: { task: Task }) {
   const { update } = useStore();
+  if (isEvent(task)) return <span className="tick event" aria-hidden="true"><Clock /></span>;
   return (
     <button type="button" className="tick" role="checkbox" aria-checked={Boolean(task.done_at)} aria-label={`Done: ${task.title}`}
       onClick={() => update("tasks", task.id, { done_at: task.done_at ? null : new Date().toISOString() })}><Check /></button>

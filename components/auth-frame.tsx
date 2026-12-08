@@ -10,7 +10,7 @@ export function AuthFrame({ children }: { children: ReactNode }) {
     <main className="auth">
       <div className="auth-scene">
         <p>Your own space for work and school.</p>
-        <Courtyard hour={hour}>
+        <Courtyard hour={hour} has={["cat", "lemon", "birds"]}>
           {[[182, 5, 0], [378, 4, 2], [560, 5, 1]].map(([x, stage, v]) => <g key={x} transform={`translate(${x} 198)`}><PlantShape stage={stage} variant={v} /></g>)}
         </Courtyard>
       </div>

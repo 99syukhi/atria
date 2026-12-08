@@ -5,7 +5,7 @@ import { useState, type DragEvent } from "react";
 import { TaskDialog, TaskRow, type TaskDraft } from "@/components/tasks";
 import { useStore } from "@/lib/store";
 import type { Task } from "@/lib/types";
-import { addDays, addMonths, byWhen, fromKey, longDay, mondayOf, monthName, plural, weekday } from "@/lib/util";
+import { addDays, addMonths, byWhen, fromKey, isLate, longDay, mondayOf, monthName, plural, timeText, weekday } from "@/lib/util";
 
 const SHOWN = 3; // how many things fit in one day of the calendar
 
@@ -24,7 +24,7 @@ export default function Planner() {
 
   const tasks = data.tasks.filter(inSpace).sort(byWhen);
   const on = (d: string) => tasks.filter((t) => t.day === d);
-  const late = tasks.filter((t) => t.day && t.day < today && t.day !== picked && !t.done_at);
+  const late = tasks.filter((t) => isLate(t, today) && t.day !== picked);
   const undated = tasks.filter((t) => !t.day && !t.done_at);
   const finished = tasks.filter((t) => !t.day && t.done_at);
   const dayTasks = on(picked);
@@ -44,7 +44,7 @@ export default function Planner() {
       e.preventDefault();
       setOver(null);
       const task = data.tasks.find((t) => t.id === e.dataTransfer.getData("text/plain"));
-      if (task && task.day !== day) void update("tasks", task.id, { day, ...(day ? {} : { time: null }) });
+      if (task && task.day !== day) void update("tasks", task.id, { day, ...(day ? {} : { time: null, end_time: null }) });
     },
   });
   const list = (rows: Task[], showDay = false) => (
@@ -68,14 +68,15 @@ export default function Planner() {
         <section className="month" aria-label={monthName(picked)}>
           {days.slice(0, 7).map((d) => <span key={d} className="month-head" aria-hidden="true">{weekday(d)}</span>)}
           {days.map((d) => {
-            const rows = on(d);
+            // Weekly classes and shifts go last, so an exam is never hidden behind them.
+            const rows = on(d).sort((a, b) => Number(Boolean(a.series_id)) - Number(Boolean(b.series_id)));
             return (
               <div key={d} className="cell" data-out={!d.startsWith(month)} data-today={d === today} data-picked={d === picked} {...drop(d)}>
                 <button className="cell-day" aria-pressed={d === picked} aria-label={`${longDay(d)}, ${rows.length ? plural(rows.length, "item") : "nothing planned"}`} onClick={() => setPicked(d)}>
                   <b>{fromKey(d).getDate()}</b>
                 </button>
                 {rows.slice(0, rows.length > SHOWN ? SHOWN - 1 : SHOWN).map((t) => (
-                  <button key={t.id} className="chip" data-space={t.space} data-done={Boolean(t.done_at)} title={t.time ? `${t.time.slice(0, 5)} ${t.title}` : t.title} draggable onDragStart={grab(t)} onClick={() => setOpen(t)}>
+                  <button key={t.id} className="chip" data-space={t.space} data-done={Boolean(t.done_at)} data-series={Boolean(t.series_id)} title={`${timeText(t)} ${t.title}`.trim()} draggable onDragStart={grab(t)} onClick={() => setOpen(t)}>
                     {t.title}
                   </button>
                 ))}

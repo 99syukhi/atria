@@ -3,19 +3,29 @@
 import { useState, type FormEvent } from "react";
 import { useStore } from "@/lib/store";
 import type { Appearance } from "@/lib/types";
+import { toNumber } from "@/lib/util";
 
-const TABLES = ["tasks", "notes", "links", "habits", "habit_logs", "focus_sessions", "diaries", "diary_entries"] as const;
+const TABLES = ["tasks", "notes", "links", "habits", "habit_logs", "focus_sessions", "projects", "studies", "subjects", "course_blocks", "course_parts"] as const;
 
 export default function SettingsPage() {
   const { data, db, email, updateProfile, setToast } = useStore();
   const p = data.profile;
   const [f, setF] = useState({ name: p.name, focus_min: p.focus_min, short_min: p.short_min, long_min: p.long_min });
+  const [g, setG] = useState({ max: String(p.grade_max), pass: String(p.grade_pass) });
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
 
   async function saveProfile(e: FormEvent) {
     e.preventDefault();
     if (await updateProfile({ ...f, name: f.name.trim() })) setToast("Saved.");
+  }
+  async function saveGrades(e: FormEvent) {
+    e.preventDefault();
+    const grade_max = toNumber(g.max), grade_pass = toNumber(g.pass);
+    if (grade_max === null || grade_pass === null || grade_max < 1 || grade_max > 1000 || grade_pass > grade_max) {
+      return setToast("Check those numbers. The pass mark can't be higher than the highest grade.");
+    }
+    if (await updateProfile({ grade_max, grade_pass })) setToast("Saved.");
   }
   async function changePassword(e: FormEvent) {
     e.preventDefault();
@@ -81,6 +91,14 @@ export default function SettingsPage() {
           </div>
           <label className="check"><input type="checkbox" checked={p.sound} onChange={(e) => void updateProfile({ sound: e.target.checked })} />Play a chime when the timer ends</label>
         </section>
+        <form className="panel form" onSubmit={saveGrades}>
+          <h2>Grades</h2>
+          <div className="row">
+            <label>Highest grade<input required inputMode="decimal" value={g.max} onChange={(e) => setG({ ...g, max: e.target.value })} /></label>
+            <label>Pass mark<input required inputMode="decimal" value={g.pass} onChange={(e) => setG({ ...g, pass: e.target.value })} /></label>
+          </div>
+          <footer><button className="btn">Save</button></footer>
+        </form>
         <form className="panel form" onSubmit={changePassword}>
           <h2>Account</h2>
           <p>Logged in as {email}</p>

@@ -1,4 +1,6 @@
 import type { ReactNode } from "react";
+import type { TreasureId } from "@/lib/treasures";
+import { Birds, Butterflies, Cat, Flags, Fountain, Lantern, Lemon, Owl, Tiles } from "./treasures";
 
 /* The drawings: Atria's arches, sun and potted plants. Colours come from globals.css. */
 
@@ -13,12 +15,13 @@ const Cypress = ({ x, y, h }: { x: number; y: number; h: number }) => (
 );
 
 /** Three arches looking out on the sky. The sun or moon stands where it is at `hour`. */
-export function Courtyard({ hour, children }: { hour: number; children?: ReactNode }) {
+export function Courtyard({ hour, has = [], gold = 0, children }: { hour: number; has?: TreasureId[]; gold?: number; children?: ReactNode }) {
   const isDay = hour >= 5.5 && hour < 19;
   const t = isDay ? (hour - 5.5) / 13.5 : ((hour + 5) % 24) / 10.5;
   const x = 50 + t * 520;
   const y = 208 - Math.sin(t * Math.PI) * 140;
   const lean = (0.5 - t) * 110;
+  const put = (id: TreasureId, x: number, y: number, art: ReactNode) => has.includes(id) && <g transform={`translate(${x} ${y})`}>{art}</g>;
 
   return (
     <svg className="courtyard" viewBox="0 0 620 300" aria-hidden="true">
@@ -35,7 +38,7 @@ export function Courtyard({ hour, children }: { hour: number; children?: ReactNo
       </defs>
       <rect width="620" height="300" fill="var(--wall)" />
       <rect y={FLOOR} width="620" height="48" fill="var(--floor)" />
-      {ARCHES.map((a) => <path key={a} d={arch(a - 9, W + 18, 25, FLOOR)} fill="var(--wall-lit)" />)}
+      {ARCHES.map((a, i) => <path key={a} d={arch(a - 9, W + 18, 25, FLOOR)} fill={i < gold ? "var(--gold)" : "var(--wall-lit)"} />)}
       <g clipPath="url(#openings)">
         <rect width="620" height="300" fill="url(#sky)" />
         <g className="stars">
@@ -45,12 +48,16 @@ export function Courtyard({ hour, children }: { hour: number; children?: ReactNo
         </g>
         <circle cx={x} cy={y} r="110" fill="url(#glow)" />
         <circle cx={x} cy={y} r={isDay ? 27 : 19} fill="var(--sun)" />
+        {put("birds", 128, 92, <Birds />)}
         <path d="M0 206C90 168 170 178 260 200S450 160 620 192V300H0Z" fill="var(--hill-far)" />
         <path d="M0 226C120 198 210 226 320 218S520 200 620 224V300H0Z" fill="var(--hill)" />
         <g fill="var(--leaf-dark)">
           <Cypress x={58} y={236} h={92} /><Cypress x={84} y={238} h={62} />
           <Cypress x={366} y={234} h={78} /><Cypress x={548} y={234} h={104} /><Cypress x={520} y={238} h={66} />
         </g>
+        {put("lemon", 146, 244, <Lemon />)}
+        {put("fountain", 298, 246, <Fountain />)}
+        {put("lantern", 506, 34, <Lantern />)}
         {/* shaded inner edge of each opening */}
         {ARCHES.map((a) => (
           <path key={a} d={`${arch(a, W, 34, FLOOR)}${arch(a + (lean > 0 ? 12 : 0), W - 12, 40, FLOOR)}`} fillRule="evenodd" fill="var(--wall-shade)" />
@@ -59,7 +66,12 @@ export function Courtyard({ hour, children }: { hour: number; children?: ReactNo
       {ARCHES.map((a) => (
         <path key={a} d={`M${a} ${FLOOR}H${a + W}L${a + W + lean} 300H${a + lean}Z`} fill="var(--light)" />
       ))}
+      {put("tiles", 0, FLOOR, <Tiles from={-1204} count={176} />)}
+      {put("flags", 10, 4, <Flags />)}
+      {put("owl", 212, 138, <Owl />)}
       {children}
+      {put("cat", 488, 290, <Cat />)}
+      {put("butterflies", 262, 196, <Butterflies />)}
     </svg>
   );
 }

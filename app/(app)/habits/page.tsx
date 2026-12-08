@@ -6,7 +6,7 @@ import { Plant } from "@/components/courtyard";
 import { DeleteButton, Dialog } from "@/components/ui";
 import { useStore } from "@/lib/store";
 import type { Habit } from "@/lib/types";
-import { addDays, fromKey, habitStats, longDay, plural, weekday } from "@/lib/util";
+import { addDays, fromKey, habitStats, longDay, plural, startOf, weekday } from "@/lib/util";
 
 export default function Habits() {
   const { data, today, toggleHabit } = useStore();
@@ -27,7 +27,8 @@ export default function Habits() {
                   <p>{s.streak ? `${plural(s.streak, "day")} in a row` : "No streak yet"}, {s.toNext ? `grows in ${plural(s.toNext, "check-in")}` : "fully grown"}</p>
                   <div className="week-ticks">
                     {days.map((d) => (
-                      <button key={d} role="checkbox" aria-checked={s.days.has(d)} aria-label={`${h.name}, ${longDay(d)}`} data-today={d === today} onClick={() => void toggleHabit(h.id, d)}>
+                      <button key={d} role="checkbox" aria-checked={s.days.has(d)} aria-label={`${h.name}, ${longDay(d)}`} data-today={d === today}
+                        disabled={d < startOf(h) && !s.days.has(d)} title={d < startOf(h) ? "Before you started this habit" : undefined} onClick={() => void toggleHabit(h.id, d)}>
                         <span>{weekday(d).slice(0, 2)}</span><i>{s.days.has(d) ? <Check /> : fromKey(d).getDate()}</i>
                       </button>
                     ))}

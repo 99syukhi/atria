@@ -1,18 +1,19 @@
 "use client";
 
-import { BookHeart, CalendarDays, House, Link2, NotebookPen, Settings, Sprout, Timer as TimerIcon } from "lucide-react";
+import { CalendarDays, FolderKanban, GraduationCap, House, Link2, NotebookPen, Settings, Sprout, Timer as TimerIcon } from "lucide-react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, type ReactNode } from "react";
 import { StoreProvider, useRawStore, useStore } from "@/lib/store";
 import { chime, timeLeft, useTick, useTimer } from "@/lib/timer";
 import { clock, phaseAt } from "@/lib/util";
 import { Logo } from "./courtyard";
+import { NewTreasures } from "./my-courtyard";
 import { SpaceSwitch } from "./ui";
 
 const NAV = [
   ["/", "Dashboard", House], ["/planner", "Planner", CalendarDays], ["/notes", "Notes", NotebookPen],
-  ["/diary", "Diary", BookHeart], ["/links", "Links", Link2], ["/focus", "Focus", TimerIcon], ["/habits", "Habits", Sprout],
+  ["/projects", "Projects", FolderKanban], ["/grades", "Grades", GraduationCap], ["/links", "Links", Link2], ["/focus", "Focus", TimerIcon], ["/habits", "Habits", Sprout],
 ] as const;
 
 export function Shell(p: { userId: string; email: string; signupName: string; children: ReactNode }) {
@@ -41,6 +42,7 @@ function Frame({ children }: { children: ReactNode }) {
       <Sidebar />
       <main className="page">{children}</main>
       <Background />
+      <NewTreasures />
       <div className="toast" role="status">{toast && <p>{toast}</p>}</div>
     </div>
   );
@@ -48,6 +50,11 @@ function Frame({ children }: { children: ReactNode }) {
 
 function Sidebar() {
   const path = usePathname();
+  const router = useRouter();
+  const { space } = useStore();
+  // Grades are for school, so they step aside while you're at work.
+  const nav = NAV.filter(([href]) => href !== "/grades" || space !== "work");
+  useEffect(() => { if (space === "work" && path === "/grades") router.replace("/"); }, [space, path, router]);
   const { timer } = useTimer();
   const now = useTick(timer.status === "running");
   return (
@@ -58,7 +65,7 @@ function Sidebar() {
       </div>
       <SpaceSwitch />
       <nav aria-label="Main">
-        {NAV.map(([href, label, Icon]) => (
+        {nav.map(([href, label, Icon]) => (
           <Link key={href} href={href} aria-current={path === href ? "page" : undefined}>
             <Icon /><span data-short={href === "/" ? "Home" : undefined}>{label}</span>
             {href === "/focus" && timer.status !== "idle" && <b className="nav-clock">{clock(timeLeft(timer, now))}</b>}

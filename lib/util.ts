@@ -1,4 +1,4 @@
-import type { Habit, HabitLog, Task } from "./types";
+import { isEvent, type Habit, type HabitLog, type Task } from "./types";
 
 const pad = (n: number) => String(n).padStart(2, "0");
 
@@ -71,11 +71,17 @@ export const hostOf = (url: string) => {
   try { return new URL(url).hostname.replace(/^www\./, ""); } catch { return url; }
 };
 
+export const isLate = (t: Task, today: string) => Boolean(t.day && t.day < today && !t.done_at && !isEvent(t));
+/** "18:00–20:00" or just the start. */
+export const timeText = (t: Pick<Task, "time" | "end_time">) => (t.time ? `${t.time.slice(0, 5)}${t.end_time ? `–${t.end_time.slice(0, 5)}` : ""}` : "");
 export const byWhen = (a: Task, b: Task) =>
   Number(Boolean(a.done_at)) - Number(Boolean(b.done_at)) ||
   (a.day ?? "9999").localeCompare(b.day ?? "9999") ||
   (a.time ?? "99").localeCompare(b.time ?? "99") ||
   a.created_at.localeCompare(b.created_at);
+
+/** The day a habit was made. You can't check in for days before it. */
+export const startOf = (h: Habit) => dayKey(new Date(h.created_at));
 
 /** Days in a row. Today only counts once it's ticked, but doesn't break the streak until it's over. */
 export function habitStats(habit: Habit, logs: HabitLog[], today: string) {
@@ -87,6 +93,13 @@ export function habitStats(habit: Habit, logs: HabitLog[], today: string) {
   const stage = [1, 4, 10, 21, 45].filter((n) => total >= n).length;
   return { days, streak, total, stage, toNext: [1, 4, 10, 21, 45].find((n) => n > total)! - total || 0 };
 }
+
+/** Reads "7.5" and "7,5". Returns null if it isn't a number. */
+export function toNumber(text: string): number | null {
+  const t = text.trim().replace(",", ".");
+  return /^\d+(\.\d+)?$/.test(t) ? Number(t) : null;
+}
+export const oneDecimal = (n: number) => (Math.round((n + Number.EPSILON) * 10) / 10).toFixed(1);
 
 export type Phase = "dawn" | "day" | "dusk" | "night";
 export const phaseAt = (hour: number): Phase =>

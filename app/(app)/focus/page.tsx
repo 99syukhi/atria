@@ -2,15 +2,16 @@
 
 import { Pause, Play, RotateCcw, SkipForward } from "lucide-react";
 import Link from "next/link";
+import { useState } from "react";
 import { useStore } from "@/lib/store";
 import { readySound, timeLeft, useTick, useTimer } from "@/lib/timer";
-import type { TimerMode } from "@/lib/types";
-import { addDays, byWhen, clock, dayKey, duration, plural, weekday } from "@/lib/util";
+import { isEvent, type TimerMode } from "@/lib/types";
+import { addDays, byWhen, clock, dayKey, duration, mondayOf, plural, weekday } from "@/lib/util";
 
 const MODES: [TimerMode, string][] = [["focus", "Focus"], ["short", "Short break"], ["long", "Long break"]];
 
 export default function Focus() {
-  const { data, today, inSpace, newSpace } = useStore();
+  const { data, today, space, inSpace, newSpace } = useStore();
   const { timer, start, pause, reset, finish, setMode, setLabel } = useTimer();
   const now = useTick(timer.status === "running");
   const left = timeLeft(timer, now);
@@ -21,7 +22,13 @@ export default function Focus() {
   const angle = Math.PI * (1 - done);
   const sun = { x: 200 + Math.cos(angle) * 138, y: 262 - Math.sin(angle) * 168 };
 
-  const tasks = data.tasks.filter((t) => !t.done_at && (inSpace(t) || t.title === timer.label)).sort(byWhen).slice(0, 50);
+  const tasks = data.tasks.filter((t) => !t.done_at && !isEvent(t) && (inSpace(t) || t.title === timer.label)).sort(byWhen).slice(0, 50);
+  const sameName = (name: string) => data.subjects.filter((c) => c.name === name).length > 1;
+  const choices = [
+    ...data.projects.filter((p) => p.status === "active" && p.title && inSpace(p)).map((p) => ({ group: "Projects" as const, label: p.title, space: p.space })),
+    ...(space === "work" ? [] : data.subjects.map((c) => ({ group: "Courses" as const, label: sameName(c.name) && c.term ? `${c.name}, ${c.term}` : c.name, space: "school" as const }))),
+    ...tasks.map((t) => ({ group: "Tasks" as const, label: t.title, space: t.space })),
+  ].filter((c, i, all) => all.findIndex((x) => x.label === c.label) === i);
   const week = Array.from({ length: 7 }, (_, i) => addDays(today, i - 6)).map((d) => {
     const s = data.sessions.filter((x) => dayKey(new Date(x.ended_at)) === d);
     return { d, count: s.length, minutes: s.reduce((n, x) => n + x.minutes, 0) };
@@ -62,17 +69,21 @@ export default function Focus() {
               disabled={timer.mode === "focus" && timer.status === "idle"} onClick={() => void finish()}><SkipForward /></button>
           </div>
           <label className="working-on">Working on
-            <select value={tasks.some((t) => t.title === timer.label) ? timer.label : ""} onChange={(e) => {
-              const t = tasks.find((x) => x.title === e.target.value);
-              void setLabel(t?.title ?? "", t?.space ?? newSpace);
+            <select value={choices.some((c) => c.label === timer.label) ? timer.label : ""} onChange={(e) => {
+              const c = choices.find((x) => x.label === e.target.value);
+              void setLabel(c?.label ?? "", c?.space ?? newSpace);
             }}>
               <option value="">Nothing in particular</option>
-              {[...new Set(tasks.map((t) => t.title))].map((t) => <option key={t}>{t}</option>)}
+              {(["Projects", "Courses", "Tasks"] as const).map((g) => {
+                const rows = choices.filter((c) => c.group === g);
+                return rows.length > 0 && <optgroup key={g} label={g}>{rows.map((c) => <option key={c.label} value={c.label}>{c.label}</option>)}</optgroup>;
+              })}
             </select>
           </label>
           <p className="rounds">Round {timer.round} of 4{timer.round === 4 ? ", then a long break" : ""}</p>
         </section>
 
+        <div className="focus-side">
         <section className="panel">
           <header><h2>{day.minutes ? `${duration(day.minutes)} today` : "Last 7 days"}</h2></header>
           <ul className="bars">
@@ -86,7 +97,39 @@ export default function Focus() {
           </ul>
           <p className="empty">The timer is part of your account. Start it on your laptop and it keeps counting on your phone.</p>
         </section>
+        <WhereItGoes />
+        </div>
       </div>
     </>
+  );
+}
+
+/** Your focus time, grouped by what you were working on. */
+function WhereItGoes() {
+  const { data, today } = useStore();
+  const [span, setSpan] = useState<"week" | "month">("week");
+  const from = span === "week" ? mondayOf(today) : addDays(today, -29);
+  const groups = new Map<string, number>();
+  for (const s of data.sessions) if (dayKey(new Date(s.ended_at)) >= from) groups.set(s.label, (groups.get(s.label) ?? 0) + s.minutes);
+  const rows = [...groups].sort((a, b) => b[1] - a[1]);
+  const total = rows.reduce((n, r) => n + r[1], 0);
+  return (
+    <section className="panel">
+      <header><h2>Where your time goes</h2></header>
+      <div className="segmented" role="radiogroup" aria-label="Period">
+        <label><input type="radio" name="span" checked={span === "week"} onChange={() => setSpan("week")} />This week</label>
+        <label><input type="radio" name="span" checked={span === "month"} onChange={() => setSpan("month")} />Last 30 days</label>
+      </div>
+      {rows.length ? (
+        <>
+          <p className="time-total">{duration(total)} in total</p>
+          <ul className="time-list">
+            {rows.slice(0, 8).map(([label, minutes]) => (
+              <li key={label}><span>{label || "Nothing in particular"}</span><b>{duration(minutes)}</b><i aria-hidden="true"><i style={{ width: `${(minutes / rows[0][1]) * 100}%` }} /></i></li>
+            ))}
+          </ul>
+        </>
+      ) : <p className="empty time-total">Pick what you're working on before you press Start, and it adds up here.</p>}
+    </section>
   );
 }

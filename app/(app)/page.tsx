@@ -3,12 +3,16 @@
 import { Pause, Play, Plus } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useState, type FormEvent } from "react";
-import { Courtyard, Plant, PlantShape } from "@/components/courtyard";
+import { Plant } from "@/components/courtyard";
+import { LookBack } from "@/components/look-back";
+import { MyCourtyard } from "@/components/my-courtyard";
+import { ProjectRow, byDue, useNewProject } from "@/components/projects";
 import { TaskDialog, TaskRow, type TaskDraft } from "@/components/tasks";
 import { SpaceTag } from "@/components/ui";
 import { useStore } from "@/lib/store";
+import { isEvent } from "@/lib/types";
 import { readySound, timeLeft, useTick, useTimer } from "@/lib/timer";
-import { addDays, byWhen, clock, dayKey, duration, greetingAt, habitStats, hostOf, longDay, plural } from "@/lib/util";
+import { addDays, byWhen, clock, dayKey, duration, fromKey, greetingAt, habitStats, hostOf, isLate, longDay, plural } from "@/lib/util";
 
 export default function Dashboard() {
   const { data, today, inSpace, newSpace, space, add } = useStore();
@@ -16,15 +20,19 @@ export default function Dashboard() {
   const [quick, setQuick] = useState("");
 
   const tasks = data.tasks.filter(inSpace).sort(byWhen);
-  const late = tasks.filter((t) => t.day && t.day < today && !t.done_at);
+  const late = tasks.filter((t) => isLate(t, today));
   const now = tasks.filter((t) => t.day === today);
-  const left = now.filter((t) => !t.done_at).length;
-  const soon = tasks.filter((t) => t.day && t.day > today && t.day <= addDays(today, 14) && !t.done_at).slice(0, 6);
+  const left = now.filter((t) => !t.done_at && !isEvent(t)).length;
+  const events = now.filter(isEvent).length;
+  const soon = tasks.filter((t) => t.day && t.day > today && t.day <= addDays(today, 14) && !t.done_at && !(t.series_id && isEvent(t))).slice(0, 6);
   const notes = data.notes.filter((n) => n.important && inSpace(n)).sort((a, b) => b.updated_at.localeCompare(a.updated_at)).slice(0, 4);
+  const projects = data.projects.filter((p) => p.status === "active" && inSpace(p)).sort(byDue);
+  const newProject = useNewProject();
   const links = data.links.filter((l) => l.important && inSpace(l));
 
   const summary = [
-    left ? `${plural(left, "thing")} left today` : now.length ? "Everything for today is done" : "Nothing planned for today",
+    left ? `${plural(left, "thing")} left today` : now.length > events ? "Everything for today is done" : events ? "Nothing to finish today" : "Nothing planned for today",
+    events ? `${events}\u00a0on your schedule` : "",
     late.length ? `${late.length}\u00a0overdue` : "",
   ].filter(Boolean).join(", ") + ".";
 
@@ -32,13 +40,14 @@ export default function Dashboard() {
     e.preventDefault();
     const title = quick.trim();
     if (!title) return;
-    add("tasks", { title, details: "", space: newSpace, kind: "task", day: today, time: null, done_at: null });
+    add("tasks", { title, details: "", space: newSpace, kind: "task", day: today, time: null, end_time: null, done_at: null, subject_id: null, series_id: null });
     setQuick("");
   }
 
   return (
     <>
       <Hero summary={summary} />
+      {fromKey(today).getDay() === 0 && <LookBack />}
       <div className="dash">
         <div>
         <section className="panel today">
@@ -55,6 +64,13 @@ export default function Dashboard() {
           {soon.length
             ? <ul className="tasks">{soon.map((t) => <TaskRow key={t.id} task={t} onOpen={setOpen} showDay />)}</ul>
             : <p className="empty">Nothing in the next two weeks. <button className="text-btn" onClick={() => setOpen({ day: addDays(today, 1) })}>Add a deadline</button></p>}
+        </section>
+
+        <section className="panel">
+          <header><h2>Projects</h2><Link href="/projects">All projects</Link></header>
+          {projects.length
+            ? <ul className="projects">{projects.map((p) => <ProjectRow key={p.id} project={p} />)}</ul>
+            : <p className="empty">What are you working on? <button className="text-btn" onClick={newProject}>Start a project</button></p>}
         </section>
 
         <section className="panel">
@@ -102,22 +118,15 @@ function Hero({ summary }: { summary: string }) {
     return () => clearInterval(t);
   }, []);
   const hour = time.getHours() + time.getMinutes() / 60;
-  // Your habit plants stand between the arches.
-  const spots = [-13, 182, 378, 573];
   const name = data.profile.name.trim();
   return (
     <section className="hero">
       <div className="hero-text">
         <h1>{greetingAt(hour)}{name && <>, <br />{name}</>}</h1>
         <p>{longDay(today)}. {summary}</p>
+        <Link className="hero-link" href="/courtyard">Your courtyard</Link>
       </div>
-      <Courtyard hour={hour}>
-        {data.habits.slice(0, 4).map((h, i) => (
-          <g key={h.id} transform={`translate(${spots[[1, 2, 3, 0][i]] + [0, 0, -14, 14][i]} 198)`}>
-            <PlantShape stage={habitStats(h, data.logs, today).stage} variant={h.plant} />
-          </g>
-        ))}
-      </Courtyard>
+      <MyCourtyard hour={hour} />
     </section>
   );
 }
